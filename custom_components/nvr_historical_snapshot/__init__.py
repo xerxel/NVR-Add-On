@@ -121,6 +121,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                     raise HomeAssistantError("The snapshot API token does not match the add-on settings")
                 if response.status == 404:
                     raise HomeAssistantError("Enable the snapshot API and check the channel mapping")
+                if response.status == 502:
+                    raise HomeAssistantError("The NVR could not supply that recorded frame. Try a known recorded time or a longer offset")
+                if response.status == 504:
+                    raise HomeAssistantError("The NVR snapshot did not finish in time")
                 if response.status != 200 or response.content_type != "image/jpeg":
                     raise HomeAssistantError(f"The add-on could not supply a JPEG for that time (HTTP {response.status})")
                 jpeg = bytearray()

@@ -47,6 +47,7 @@ class MediaManager:
         self.background_thumbnails_allowed.set()
         self._background_thumbnail_user_paused = False
         self._background_thumbnail_process: asyncio.Task | None = None
+        self._foreground_snapshots = 0
         self.log = logging.getLogger("timeline.media")
         for abandoned in self.tmp.glob("*.tmp"): abandoned.unlink(missing_ok=True)
 
@@ -210,7 +211,15 @@ class MediaManager:
             "-c:v", "mjpeg", "-threads:v", "1", "-q:v", "3", "-f", "image2pipe", "pipe:1",
         ]
         async with self._activity("historical_snapshot"):
-            jpeg, _ = await self._run(args, min(30, self.settings.ffmpeg_timeout_seconds))
+            self._foreground_snapshots += 1
+            self._sync_background_thumbnail_gate()
+            if self._background_thumbnail_process and not self._background_thumbnail_process.done():
+                self._background_thumbnail_process.cancel()
+            try:
+                jpeg, _ = await self._run(args, min(30, self.settings.ffmpeg_timeout_seconds))
+            finally:
+                self._foreground_snapshots -= 1
+                self._sync_background_thumbnail_gate()
         if not (4 < len(jpeg) <= MAX_SNAPSHOT_BYTES and jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")):
             raise MediaError("The NVR did not return a usable JPEG for that time")
         return jpeg
@@ -301,10 +310,8 @@ class MediaManager:
                 current = asyncio.current_task()
                 if current and current.cancelling():
                     raise
-                if self.background_thumbnails_allowed.is_set():
-                    raise
-                if self.tracker and task_id:
-                    self.tracker.update(task_id, phase=self._thumbnail_pause_phase())
+                # Foreground work can finish before this task observes the
+                # child cancellation. Recheck the gate at the top of the loop.
             finally:
                 if self._background_thumbnail_process is operation:
                     self._background_thumbnail_process = None
@@ -318,10 +325,14 @@ class MediaManager:
         self.db.update(event_id, generation_json=json.dumps(details, separators=(",", ":")))
 
     def _thumbnail_pause_phase(self) -> str:
-        return "paused_by_user" if self._background_thumbnail_user_paused else "paused_for_historical_video"
+        if self._background_thumbnail_user_paused:
+            return "paused_by_user"
+        if self._foreground_snapshots:
+            return "paused_for_historical_snapshot"
+        return "paused_for_historical_video"
 
     def _sync_background_thumbnail_gate(self) -> None:
-        if self._background_thumbnail_user_paused or self.jobs:
+        if self._background_thumbnail_user_paused or self.jobs or self._foreground_snapshots:
             self.background_thumbnails_allowed.clear()
         else:
             self.background_thumbnails_allowed.set()

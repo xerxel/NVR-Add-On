@@ -144,7 +144,9 @@ five seconds and two frames ago on a 25 fps main recording, use `seconds: 5`,
 `frames: 2`, and `frame_rate: 25`. The action requests the containing second from
 the NVR and seeks within that recording to the requested fraction. Actual frame
 timing depends on the NVR's playback alignment. A recording must be available
-for the requested time. An error leaves any existing JPEG in place. Files saved
+for the requested time. If the NVR rejects a near-live request with RTSP 400,
+the action retries once after the playback window has elapsed, keeping the same
+frame time. An error leaves any existing JPEG in place. Files saved
 under `/config/www` are available via `/local/` without a Home Assistant login.
 
 ## Diagnostics and test calls

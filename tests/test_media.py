@@ -64,6 +64,38 @@ async def test_historical_snapshot_seeks_after_opening_playback_and_rejects_no_f
 
 
 @pytest.mark.asyncio
+async def test_historical_snapshot_preempts_and_resumes_background_thumbnail(tmp_path, monkeypatch):
+    manager = MediaManager(settings(tmp_path), FakeDatabase())
+    started = asyncio.Event()
+    interrupted = asyncio.Event()
+    jpeg = b"\xff\xd8sample\xff\xd9"
+
+    async def run(args, timeout):
+        if args[0] == "background":
+            if interrupted.is_set():
+                return b"background finished", b""
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                interrupted.set()
+        await interrupted.wait()
+        assert not manager.background_thumbnails_allowed.is_set()
+        return jpeg, b""
+
+    monkeypatch.setattr(manager, "_run", run)
+    background = asyncio.create_task(manager._run_background_operation(["background"], 10, None, "extracting_frames"))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        assert await asyncio.wait_for(manager.historical_snapshot("rtsp://nvr", 0), timeout=2) == jpeg
+        assert await asyncio.wait_for(background, timeout=2) == (b"background finished", b"")
+        assert manager.background_thumbnails_allowed.is_set()
+    finally:
+        background.cancel()
+        await asyncio.gather(background, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_thumbnail_extracts_two_candidates_in_one_connection_and_skips_uniform_first(tmp_path, caplog):
     manager = MediaManager(settings(tmp_path), FakeDatabase())
     calls = []

@@ -374,22 +374,41 @@ async def historical_snapshot(snapshot: HistoricalSnapshot, request: Request):
     if target > now:
         raise HTTPException(422, "Snapshot timestamp must be in the past")
     start = target.replace(microsecond=0)
-    try:
-        # RTSP playback bounds are whole seconds. For a frame in the current
-        # second, wait for that second to finish before asking for its recording.
-        until_next_second = (start + timedelta(seconds=1) - now).total_seconds()
-        if until_next_second > 0:
-            await asyncio.sleep(until_next_second)
+    end = start + timedelta(seconds=15)
+
+    async def capture(available_until: datetime) -> bytes:
         playback = playback_url(
             host=settings.nvr_host, port=settings.rtsp_port,
             username=settings.nvr_username, password=settings.nvr_password, track=c.main_track,
-            start=start, end=start + timedelta(seconds=3), mode=TimestampMode(settings.timestamp_mode),
-            latest_end=datetime.now(timezone.utc),
+            start=start, end=end, mode=TimestampMode(settings.timestamp_mode), latest_end=available_until,
             nvr_timezone=settings.nvr_timezone,
             offset_minutes=c.timestamp_offset_minutes if c.timestamp_offset_minutes is not None else settings.manual_offset_minutes,
             path_template=settings.playback_rtsp_path_template, channel=c.nvr_channel, stream="main",
         )
-        jpeg = await media.historical_snapshot(playback.url, (target - start).total_seconds())
+        return await media.historical_snapshot(playback.url, (target - start).total_seconds())
+
+    try:
+        # Leave time for FFmpeg cancellation and the response before Core's 45-second deadline.
+        async with asyncio.timeout(40):
+            # Hikvision RTSP timestamps use whole seconds. Let the requested second finish.
+            until_next_second = (start + timedelta(seconds=1) - now).total_seconds()
+            if until_next_second > 0:
+                await asyncio.sleep(until_next_second)
+            attempted_at = datetime.now(timezone.utc)
+            try:
+                jpeg = await capture(attempted_at)
+            except MediaError as exc:
+                if attempted_at >= end or "400 Bad Request" not in str(exc):
+                    raise
+                # Keep the same start and fractional seek. Only give the NVR more recorded time.
+                log.info("Retrying historical snapshot on channel %s after the playback window has elapsed", c.id)
+                remaining = (end - datetime.now(timezone.utc)).total_seconds()
+                if remaining > 0:
+                    await asyncio.sleep(remaining)
+                jpeg = await capture(datetime.now(timezone.utc))
+    except TimeoutError:
+        log.warning("Historical snapshot timed out for channel %s", c.id)
+        raise HTTPException(504, "The historical snapshot did not finish in time") from None
     except (MediaError, OSError, ValueError, OverflowError) as exc:
         log.warning("Historical snapshot failed for channel %s: %s", c.id,
                     redact(exc, (settings.nvr_username, settings.nvr_password)))

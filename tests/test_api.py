@@ -1,5 +1,7 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
+from types import SimpleNamespace
 
 import app.main as main
 import pytest
@@ -32,7 +34,7 @@ def test_historical_snapshot_requires_token_and_uses_mapped_track_and_fraction(m
     jpeg = b"\xff\xd8sample\xff\xd9"
 
     async def capture(url, fractional_seconds):
-        assert "/Streaming/tracks/901?starttime=20260824T123400Z&endtime=20260824T123403Z" in url
+        assert "/Streaming/tracks/901?starttime=20260824T123400Z&endtime=20260824T123415Z" in url
         assert fractional_seconds == 0.92
         return jpeg
 
@@ -72,6 +74,42 @@ def test_recent_historical_snapshot_does_not_request_future_playback(monkeypatch
                                json={"channel_id": 2, "timestamp": "2026-12-20T10:14:47.920Z"},
                                headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
+
+
+def test_near_live_snapshot_retries_rtsp_400_without_shifting_the_frame(monkeypatch):
+    class Clock(datetime):
+        current = datetime.fromisoformat("2026-12-20T11:14:00.200Z")
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz)
+
+    async def sleep(seconds):
+        Clock.current += timedelta(seconds=seconds)
+
+    token = token_urlsafe(32)
+    monkeypatch.setattr(main.settings, "snapshot_api_token", token)
+    monkeypatch.setattr(main, "datetime", Clock)
+    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=sleep, timeout=asyncio.timeout))
+    windows = []
+
+    async def capture(url, fractional_seconds):
+        assert fractional_seconds == 0.2
+        windows.append(url.partition("?")[2])
+        if len(windows) == 1:
+            raise MediaError("Server returned 400 Bad Request")
+        return b"\xff\xd8sample\xff\xd9"
+
+    monkeypatch.setattr(main.media, "historical_snapshot", capture)
+    client = TestClient(app)
+    response = client.post("/api/snapshots/historical",
+                           json={"channel_id": 1, "timestamp": "2026-12-20T11:13:55.200Z"},
+                           headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    assert windows == [
+        "starttime=20261220T111355Z&endtime=20261220T111400Z",
+        "starttime=20261220T111355Z&endtime=20261220T111410Z",
+    ]
 
 
 @pytest.mark.asyncio
