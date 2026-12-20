@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.24 - 2026-12-20
+
+- Historical snapshots use a playback window of up to 15 seconds and retry a
+  near-live RTSP 400 once with a fully elapsed window at the same frame time.
+- Requested snapshots take priority over background thumbnails, which resume
+  after the foreground request releases the worker.
+- The Home Assistant action reports clearer errors for an unavailable frame or
+  an expired request deadline.
+
 ## 0.1.23 - 2026-12-20
 
 - Cap automatic historical thumbnail and automation snapshot playback at the
