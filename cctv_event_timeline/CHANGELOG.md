@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.23 - 2026-12-20
+
+- Cap automatic historical thumbnail and automation snapshot playback at the
+  latest elapsed second, even when the requested post-roll extends into the future.
+- Log each failed background thumbnail once with its event identifier.
+
 ## 0.1.22 - 2026-12-20
 
 - Added the **Take historical snapshot** Home Assistant action through a companion
