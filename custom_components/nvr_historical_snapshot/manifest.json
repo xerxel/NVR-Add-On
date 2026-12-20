@@ -5,5 +5,5 @@
   "documentation": "https://github.com/xerxel/NVR-Add-On#historical-snapshot-action",
   "integration_type": "service",
   "iot_class": "local_polling",
-  "version": "0.1.24"
+  "version": "0.1.25"
 }

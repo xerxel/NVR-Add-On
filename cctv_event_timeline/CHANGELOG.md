@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.25 - 2026-12-20
+
+- Added an HTTPS endpoint URL and masked access token to the add-on's
+  Configuration tab for optional snapshot uploads.
+- Added **Post snapshot to external API** to the companion snapshot action. It
+  sends the saved JPEG as the request body and preserves the local file on failure.
+
 ## 0.1.24 - 2026-12-20
 
 - Historical snapshots use a playback window of up to 15 seconds and retry a
