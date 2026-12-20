@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
 
 import app.main as main
+import pytest
 from app.main import app, db, diagnostic_request, event_playback
 from app.media import MediaError
 from app.models import PlaybackTest
@@ -48,6 +49,53 @@ def test_historical_snapshot_requires_token_and_uses_mapped_track_and_fraction(m
         assert response.headers["cache-control"] == "no-store"
         assert client.post(path, json={**body, "channel_id": 2}, headers=headers).status_code == 404
         assert client.post(path, json={**body, "timestamp": "2026-08-24T12:34:00"}, headers=headers).status_code == 422
+
+
+def test_recent_historical_snapshot_does_not_request_future_playback(monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 20, 10, 14, 48, 120_000, tzinfo=tz)
+
+    token = token_urlsafe(32)
+    monkeypatch.setattr(main.settings, "snapshot_api_token", token)
+    monkeypatch.setattr(main, "datetime", Clock)
+
+    async def capture(url, fractional_seconds):
+        assert "starttime=20261220T101447Z&endtime=20261220T101448Z" in url
+        assert fractional_seconds == 0.92
+        return b"\xff\xd8sample\xff\xd9"
+
+    monkeypatch.setattr(main.media, "historical_snapshot", capture)
+    with TestClient(app) as client:
+        response = client.post("/api/snapshots/historical",
+                               json={"channel_id": 2, "timestamp": "2026-12-20T10:14:47.920Z"},
+                               headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_automatic_thumbnail_caps_post_roll_at_request_time(monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 20, 10, 14, 48, 938_000, tzinfo=tz)
+
+    row = {"id": "recent", "channel_id": 2, "started_at": "2026-12-20T10:14:27Z",
+           "ended_at": "2026-12-20T10:14:40Z", "pre_roll": 5, "post_roll": 10,
+           "timestamp_mode": "utc", "applied_offset": 0}
+    monkeypatch.setattr(main, "datetime", Clock)
+    monkeypatch.setattr(main.db, "event", lambda event_id: row)
+    updates = {}
+    monkeypatch.setattr(main.db, "update", lambda event_id, **fields: updates.update(fields))
+
+    async def thumbnail(event_id, url, **kwargs):
+        assert "/Streaming/tracks/201?starttime=20261220T101427Z&endtime=20261220T101448Z" in url
+        return "recent.jpg"
+
+    monkeypatch.setattr(main.media, "thumbnail", thumbnail)
+    await main.final_thumbnail("recent", delay=0)
+    assert updates["thumbnail_source"] == "nvr_historical"
 
 
 def test_historical_snapshot_reports_missing_recording_without_credentials(monkeypatch):

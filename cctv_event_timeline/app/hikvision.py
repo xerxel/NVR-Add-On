@@ -81,11 +81,14 @@ def playback_url(*, host: str, port: int, username: str, password: str, track: s
                  start: str | datetime, end: str | datetime, mode: TimestampMode,
                  nvr_timezone: str, offset_minutes: int = 0, pre_roll: int = 0,
                  post_roll: int = 0, max_seconds: int = 180,
+                 latest_end: datetime | None = None,
                  path_template: str = "/Streaming/tracks/{track}", channel: int | None = None,
                  stream: str = "main") -> PlaybackRequest:
     start_utc = parse_time(start) - timedelta(seconds=pre_roll)
     requested_end = parse_time(end) + timedelta(seconds=post_roll)
     end_utc = min(requested_end, start_utc + timedelta(seconds=max_seconds))
+    if latest_end is not None:
+        end_utc = min(end_utc, parse_time(latest_end).replace(microsecond=0))
     if end_utc <= start_utc:
         raise ValueError("Playback end must be after playback start")
     ps = hik_time(start_utc, mode, nvr_timezone, offset_minutes)

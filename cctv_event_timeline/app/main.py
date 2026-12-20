@@ -82,7 +82,7 @@ def public_event(row: dict):
 
 
 def event_playback(row: dict, stream="main", mode=None, offset=None, duration=None, pre_roll=None, post_roll=None,
-                   credentials: tuple[str, str] | None = None):
+                   credentials: tuple[str, str] | None = None, *, latest_end: datetime | None = None):
     c = channel(row["channel_id"])
     if not c: raise ValueError("Channel mapping no longer exists")
     start = datetime.fromisoformat(row["started_at"])
@@ -100,7 +100,7 @@ def event_playback(row: dict, stream="main", mode=None, offset=None, duration=No
                         nvr_timezone=settings.nvr_timezone, offset_minutes=offset if offset is not None else row["applied_offset"],
                         pre_roll=row["pre_roll"] if pre_roll is None else pre_roll,
                         post_roll=row["post_roll"] if post_roll is None else post_roll,
-                        max_seconds=settings.max_clip_seconds,
+                        max_seconds=settings.max_clip_seconds, latest_end=latest_end,
                         path_template=settings.playback_rtsp_path_template, channel=c.nvr_channel, stream=stream)
 
 
@@ -141,7 +141,7 @@ async def final_thumbnail(event_id: str, delay: int = 8):
     if not row: return
     try:
         request_started = time.monotonic()
-        request = event_playback(row, stream="main", pre_roll=0)
+        request = event_playback(row, stream="main", pre_roll=0, latest_end=datetime.now(timezone.utc))
         c = channel(row["channel_id"])
         log.info("Historical thumbnail request built event=%s channel=%s request_ms=%s pre_roll_seconds=0",
                  event_id, row["channel_id"], round((time.monotonic() - request_started) * 1000))
@@ -370,14 +370,21 @@ async def historical_snapshot(snapshot: HistoricalSnapshot, request: Request):
     if not c:
         raise HTTPException(404, "No camera mapping for that channel")
     target = snapshot.timestamp.astimezone(timezone.utc)
-    if target > datetime.now(timezone.utc):
+    now = datetime.now(timezone.utc)
+    if target > now:
         raise HTTPException(422, "Snapshot timestamp must be in the past")
     start = target.replace(microsecond=0)
     try:
+        # RTSP playback bounds are whole seconds. For a frame in the current
+        # second, wait for that second to finish before asking for its recording.
+        until_next_second = (start + timedelta(seconds=1) - now).total_seconds()
+        if until_next_second > 0:
+            await asyncio.sleep(until_next_second)
         playback = playback_url(
             host=settings.nvr_host, port=settings.rtsp_port,
             username=settings.nvr_username, password=settings.nvr_password, track=c.main_track,
             start=start, end=start + timedelta(seconds=3), mode=TimestampMode(settings.timestamp_mode),
+            latest_end=datetime.now(timezone.utc),
             nvr_timezone=settings.nvr_timezone,
             offset_minutes=c.timestamp_offset_minutes if c.timestamp_offset_minutes is not None else settings.manual_offset_minutes,
             path_template=settings.playback_rtsp_path_template, channel=c.nvr_channel, stream="main",

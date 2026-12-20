@@ -274,9 +274,10 @@ class MediaManager:
                             return name
                 raise MediaError("NVR returned only blank or uniform thumbnail frames")
             except Exception as exc:
-                self.log.error("Historical thumbnail failed event=%s total_ms=%s error=%s", event_id,
-                               round((time.monotonic() - started) * 1000),
-                               redact(exc, (self.settings.nvr_username, self.settings.nvr_password)))
+                if diagnostic:
+                    self.log.error("Historical diagnostic thumbnail failed event=%s total_ms=%s error=%s", event_id,
+                                   round((time.monotonic() - started) * 1000),
+                                   redact(exc, (self.settings.nvr_username, self.settings.nvr_password)))
                 raise
             finally:
                 for candidate in self.tmp.glob(name + ".candidate-*.jpg"):
