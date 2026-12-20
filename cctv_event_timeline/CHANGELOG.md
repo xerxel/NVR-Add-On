@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.22 - 2026-12-20
+
+- Added the **Take historical snapshot** Home Assistant action through a companion
+  integration. Choose a recorded camera channel and a date and time, or an offset
+  in hours, minutes, seconds, and frames.
+- The action saves a JPEG under Home Assistant's `www` directory and preserves
+  the existing file if the NVR cannot supply a frame.
+
 ## 0.1.21 - 2026-08-25
 
 - Closing the event popup now aborts its browser media connection and cancels
