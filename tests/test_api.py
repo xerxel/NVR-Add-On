@@ -4,6 +4,7 @@ from secrets import token_urlsafe
 from types import SimpleNamespace
 
 import app.main as main
+import httpx
 import pytest
 from app.main import app, db, diagnostic_request, event_playback
 from app.media import MediaError
@@ -23,6 +24,60 @@ def test_api_validation_and_cross_origin():
     with TestClient(app) as client:
         assert client.get("/api/events", params={"date": "bad"}).status_code == 422
         assert client.put("/api/channels", json={}, headers={"sec-fetch-site": "cross-site"}).status_code == 403
+
+
+def test_snapshot_upload_posts_raw_jpeg_with_configured_token(monkeypatch):
+    internal_token = token_urlsafe(32)
+    upload_token = token_urlsafe(32)
+    endpoint = "https://uploads.example.test/snapshots"
+    monkeypatch.setattr(main.settings, "snapshot_api_token", internal_token)
+    monkeypatch.setattr(main.settings, "snapshot_upload_url", endpoint)
+    monkeypatch.setattr(main.settings, "snapshot_upload_token", upload_token)
+    jpeg = b"\xff\xd8test snapshot\xff\xd9"
+    requests = []
+    status = 201
+
+    def upload(request):
+        requests.append(request)
+        return httpx.Response(status, headers={"Location": "https://other.example.test/redirect"}, text=upload_token)
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(main.httpx, "AsyncClient", lambda **kw: original_client(transport=httpx.MockTransport(upload), **kw))
+    client = TestClient(app)
+    path = "/api/snapshots/upload"
+    content_type = {"Content-Type": "image/jpeg"}
+    assert client.post(path, content=jpeg, headers=content_type).status_code == 401
+    headers = {**content_type, "Authorization": f"Bearer {internal_token}"}
+    assert client.post(path, content=jpeg, headers=headers).status_code == 204
+    sent, = requests
+    assert (sent.method, str(sent.url), sent.content) == ("POST", endpoint, jpeg)
+    assert sent.headers["Content-Type"] == "image/jpeg"
+    assert sent.headers["Authorization"] == f"Bearer {upload_token}"
+
+    status = 307
+    failure = client.post(path, content=jpeg, headers=headers)
+    assert failure.status_code == 502
+    assert "307" in failure.text
+    assert upload_token not in failure.text
+    assert len(requests) == 2
+
+
+def test_snapshot_upload_checks_configuration_and_jpeg_before_sending(monkeypatch):
+    token = token_urlsafe(32)
+    monkeypatch.setattr(main.settings, "snapshot_api_token", token)
+    jpeg = b"\xff\xd8test snapshot\xff\xd9"
+    client = TestClient(app)
+    path = "/api/snapshots/upload"
+    headers = {"Content-Type": "image/jpeg", "Authorization": f"Bearer {token}"}
+
+    for destination in ("", "http://uploads.example.test/snapshots"):
+        monkeypatch.setattr(main.settings, "snapshot_upload_url", destination)
+        assert client.post(path, content=jpeg, headers=headers).status_code == 409
+    monkeypatch.setattr(main.settings, "snapshot_upload_url", "https://uploads.example.test/snapshots")
+    assert client.post(path, content=jpeg, headers={**headers, "Content-Type": "text/plain"}).status_code == 415
+    assert client.post(path, content=b"incomplete image", headers=headers).status_code == 422
+    monkeypatch.setattr(main, "MAX_SNAPSHOT_BYTES", 8)
+    assert client.post(path, content=jpeg, headers=headers).status_code == 413
 
 
 def test_historical_snapshot_requires_token_and_uses_mapped_track_and_fraction(monkeypatch):

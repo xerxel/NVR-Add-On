@@ -12,7 +12,7 @@ CCTV Event Timeline is a local-only Home Assistant add-on for Hikvision NVRs. It
 - On-demand, bounded H.264/AAC MP4 generation with fast-start metadata, FFprobe validation, job deduplication, caching, and byte-range seeking.
 - UTC, NVR-local, and manual-offset Hikvision playback timestamp modes with IANA timezone/DST conversion.
 - SQLite metadata, atomic media writes, abandoned-job cleanup, age/size cache retention, responsive ingress UI, and sanitised diagnostics.
-- No cloud service, analytics, external JavaScript, fonts, or telemetry.
+- Local playback and storage. Historical snapshot actions can opt into uploading their JPEG to a configured HTTPS API.
 
 ## Architecture and security decisions
 
@@ -148,6 +148,21 @@ for the requested time. If the NVR rejects a near-live request with RTSP 400,
 the action retries once after the playback window has elapsed, keeping the same
 frame time. An error leaves any existing JPEG in place. Files saved
 under `/config/www` are available via `/local/` without a Home Assistant login.
+
+### Post the JPEG to an API
+
+In **CCTV Event Timeline → Configuration**, set **Snapshot upload URL** and, if
+the API requires authentication, **Snapshot upload access token**. Save and
+restart the add-on. Update the companion integration files and restart Home
+Assistant so its action editor shows **Post snapshot to external API**.
+
+Turn on that option for any snapshot action that should upload. In YAML, set
+`upload: true` under the action's `data`. Unchecked actions only save locally.
+The add-on sends an HTTPS `POST` with the raw JPEG as the `image/jpeg` body and,
+when a token is set, `Authorization: Bearer <token>`. The API should respond
+with a `2xx` status. If the upload fails, Home Assistant reports the error and
+the saved JPEG remains available. The upload token stays in the add-on's
+settings and is separate from `snapshot_api_token`.
 
 ## Diagnostics and test calls
 

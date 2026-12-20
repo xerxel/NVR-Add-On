@@ -1,0 +1,7 @@
+configuration:
+  snapshot_upload_url:
+    name: Snapshot upload URL
+    description: HTTPS endpoint that accepts a POST with a raw JPEG body. Leave blank to disable uploads.
+  snapshot_upload_token:
+    name: Snapshot upload access token
+    description: Optional token to send in the Authorization Bearer header.

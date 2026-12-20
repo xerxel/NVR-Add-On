@@ -24,6 +24,8 @@ options:
   nvr_username: ""
   nvr_password: ""
   snapshot_api_token: ""
+  snapshot_upload_url: ""
+  snapshot_upload_token: ""
   nvr_timezone: Europe/London
   timestamp_mode: utc
   manual_offset_minutes: 0
@@ -46,6 +48,8 @@ schema:
   nvr_username: str
   nvr_password: password
   snapshot_api_token: password
+  snapshot_upload_url: str
+  snapshot_upload_token: password
   nvr_timezone: str
   timestamp_mode: list(utc|nvr_local|manual_offset)
   manual_offset_minutes: int(-1440,1440)

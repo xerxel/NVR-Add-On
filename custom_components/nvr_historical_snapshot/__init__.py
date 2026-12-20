@@ -37,6 +37,7 @@ ACTION_SCHEMA = vol.Schema({
     vol.Optional("timestamp"): cv.string,
     **{vol.Optional(field): _whole_number for field in OFFSET_FIELDS},
     vol.Optional("frame_rate"): vol.Coerce(float),
+    vol.Optional("upload", default=False): cv.boolean,
 })
 
 
@@ -100,7 +101,7 @@ def _save_snapshot(path: Path, jpeg: bytes) -> None:
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Register the action in Home Assistant's automation editor."""
     settings = config[DOMAIN]
-    endpoint = f"{settings['url'].rstrip('/')}/api/snapshots/historical"
+    snapshots_url = f"{settings['url'].rstrip('/')}/api/snapshots"
     headers = {"Authorization": f"Bearer {settings['token']}"}
     session = async_get_clientsession(hass)
     www = Path(hass.config.path("www"))
@@ -114,7 +115,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
         try:
             async with session.post(
-                endpoint, headers=headers, allow_redirects=False, timeout=ClientTimeout(total=45),
+                f"{snapshots_url}/historical", headers=headers, allow_redirects=False, timeout=ClientTimeout(total=45),
                 json={"channel_id": call.data["channel"], "timestamp": target.isoformat()},
             ) as response:
                 if response.status == 401:
@@ -137,10 +138,24 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
         if not (4 < len(jpeg) and jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")):
             raise HomeAssistantError("The add-on returned an incomplete JPEG")
+        image = bytes(jpeg)
         try:
-            await hass.async_add_executor_job(_save_snapshot, path, bytes(jpeg))
+            await hass.async_add_executor_job(_save_snapshot, path, image)
         except OSError as exc:
             raise HomeAssistantError(f"Could not save the historical snapshot to {path.name}") from exc
+
+        if call.data["upload"]:
+            try:
+                async with session.post(
+                    f"{snapshots_url}/upload", headers={**headers, "Content-Type": "image/jpeg"}, data=image,
+                    allow_redirects=False, timeout=ClientTimeout(total=20),
+                ) as response:
+                    if response.status == 409:
+                        raise HomeAssistantError("Snapshot saved. Set a valid HTTPS snapshot upload URL in the add-on settings")
+                    if response.status != 204:
+                        raise HomeAssistantError(f"Snapshot saved, but the upload failed (HTTP {response.status}). Check the add-on log")
+            except (ClientError, TimeoutError) as exc:
+                raise HomeAssistantError("Snapshot saved, but the upload request could not complete") from exc
 
     hass.services.async_register(DOMAIN, ACTION, take_snapshot, schema=ACTION_SCHEMA)
     return True

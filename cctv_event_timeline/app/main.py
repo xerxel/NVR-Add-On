@@ -8,6 +8,7 @@ from pathlib import Path
 from secrets import compare_digest
 from zoneinfo import ZoneInfo
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +19,7 @@ from .database import Database
 from .hikvision import TimestampMode, playback_url, stream_url
 from .homeassistant import HomeAssistantClient
 from .log_buffer import SanitizedLogBuffer
-from .media import MediaError, MediaManager
+from .media import MAX_SNAPSHOT_BYTES, MediaError, MediaManager
 from .models import ChannelList, ClipGenerationRequest, HistoricalSnapshot, HistoryTest, PlaybackTest, VlcCredentials
 from .security import redact, safe_name
 from .storage import cpu_report, storage_report
@@ -34,7 +35,8 @@ task_tracker = TaskTracker()
 media = MediaManager(settings, db, task_tracker)
 log = logging.getLogger("timeline")
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO), format="%(asctime)s %(levelname)s %(message)s")
-runtime_logs = SanitizedLogBuffer((settings.nvr_username, settings.nvr_password, settings.snapshot_api_token))
+runtime_logs = SanitizedLogBuffer((settings.nvr_username, settings.nvr_password, settings.snapshot_api_token,
+                                   settings.snapshot_upload_url, settings.snapshot_upload_token))
 vlc_credentials = VlcCredentialStore(settings.data_dir)
 stop_event = asyncio.Event()
 reconcile_lock = asyncio.Lock()
@@ -357,8 +359,7 @@ async def thumbnail(event_id: str):
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
-@app.post("/api/snapshots/historical")
-async def historical_snapshot(snapshot: HistoricalSnapshot, request: Request):
+def require_snapshot_token(request: Request) -> None:
     token = settings.snapshot_api_token
     if len(token) < 32:
         raise HTTPException(404, "Historical snapshot API is disabled")
@@ -366,6 +367,10 @@ async def historical_snapshot(snapshot: HistoricalSnapshot, request: Request):
     if scheme.lower() != "bearer" or not compare_digest(supplied.encode(), token.encode()):
         raise HTTPException(401, "Invalid snapshot API token", headers={"WWW-Authenticate": "Bearer"})
 
+
+@app.post("/api/snapshots/historical")
+async def historical_snapshot(snapshot: HistoricalSnapshot, request: Request):
+    require_snapshot_token(request)
     c = channel(snapshot.channel_id)
     if not c:
         raise HTTPException(404, "No camera mapping for that channel")
@@ -414,6 +419,44 @@ async def historical_snapshot(snapshot: HistoricalSnapshot, request: Request):
                     redact(exc, (settings.nvr_username, settings.nvr_password)))
         raise HTTPException(502, "The NVR did not supply a frame for that time") from None
     return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/snapshots/upload", status_code=204)
+async def upload_snapshot(request: Request):
+    require_snapshot_token(request)
+    try:
+        destination = httpx.URL(settings.snapshot_upload_url)
+    except httpx.InvalidURL:
+        raise HTTPException(409, "Configure a valid HTTPS snapshot upload URL") from None
+    if destination.scheme != "https" or not destination.host or destination.userinfo:
+        raise HTTPException(409, "Configure a valid HTTPS snapshot upload URL without embedded credentials")
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "image/jpeg":
+        raise HTTPException(415, "Expected an image/jpeg request")
+
+    jpeg = bytearray()
+    async for chunk in request.stream():
+        if len(jpeg) + len(chunk) > MAX_SNAPSHOT_BYTES:
+            raise HTTPException(413, "Snapshot is too large")
+        jpeg.extend(chunk)
+    if not (4 < len(jpeg) and jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")):
+        raise HTTPException(422, "Expected a complete JPEG")
+
+    headers = {"Content-Type": "image/jpeg"}
+    if settings.snapshot_upload_token:
+        headers["Authorization"] = f"Bearer {settings.snapshot_upload_token}"
+    try:
+        async with asyncio.timeout(15), httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+            async with client.stream("POST", destination, headers=headers, content=bytes(jpeg)) as uploaded:
+                if not uploaded.is_success:
+                    log.warning("Snapshot upload endpoint returned HTTP %s", uploaded.status_code)
+                    raise HTTPException(502, f"Upload endpoint returned HTTP {uploaded.status_code}")
+    except (TimeoutError, httpx.TimeoutException):
+        log.warning("Snapshot upload timed out")
+        raise HTTPException(504, "Snapshot upload timed out") from None
+    except (httpx.RequestError, UnicodeError):
+        log.warning("Could not send snapshot to the upload endpoint")
+        raise HTTPException(502, "Could not send snapshot to the upload endpoint") from None
+    return Response(status_code=204)
 
 
 @app.post("/api/events/{event_id}/generate")

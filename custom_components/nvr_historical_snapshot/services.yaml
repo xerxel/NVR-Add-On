@@ -19,6 +19,12 @@ take_snapshot:
       example: /config/www/snapshot_RingBlueDoorLastFace.jpg
       selector:
         text:
+    upload:
+      name: Post snapshot to external API
+      description: After saving the JPEG, post it to the upload URL configured in CCTV Event Timeline.
+      default: false
+      selector:
+        boolean:
     timestamp:
       name: Date and time
       description: Uses Home Assistant's time zone. Leave blank to use an offset from now.

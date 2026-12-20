@@ -32,6 +32,8 @@ class Settings:
     history_backfill_hours: int
     log_level: str
     snapshot_api_token: str = ""
+    snapshot_upload_url: str = ""
+    snapshot_upload_token: str = ""
 
     @classmethod
     def load(cls) -> "Settings":
@@ -52,7 +54,8 @@ class Settings:
                    int(raw.get("merge_gap_seconds", 5)), int(raw.get("media_retention_days", 14)),
                    int(raw.get("max_cache_mb", 2048)), int(raw.get("ffmpeg_timeout_seconds", 120)),
                    int(raw.get("max_concurrent_jobs", 1)), int(raw.get("history_backfill_hours", 24)),
-                   raw.get("log_level", "info"), raw.get("snapshot_api_token", ""))
+                   raw.get("log_level", "info"), raw.get("snapshot_api_token", ""),
+                   raw.get("snapshot_upload_url", "").strip(), raw.get("snapshot_upload_token", "").strip())
 
     def channel_file(self) -> Path:
         return self.data_dir / "channels.json"
