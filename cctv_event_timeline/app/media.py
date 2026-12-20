@@ -21,6 +21,9 @@ _KILL_SIGNAL = getattr(signal, "SIGKILL", 9)
 class MediaError(RuntimeError): pass
 
 
+MAX_SNAPSHOT_BYTES = 10_000_000
+
+
 class MediaManager:
     _PROCESS_STOP_GRACE_SECONDS = 2
 
@@ -198,6 +201,19 @@ class MediaManager:
             return self.db.camera_codec(channel_id, track) or {
                 "channel_id": channel_id, "track": track, "codec": codec, "codec_label": label,
             }
+
+    async def historical_snapshot(self, url: str, fractional_seconds: float) -> bytes:
+        args = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-rtsp_transport", self.settings.rtsp_transport, "-i", url,
+            "-ss", f"{fractional_seconds:.6f}", "-map", "0:v:0", "-frames:v", "1",
+            "-c:v", "mjpeg", "-threads:v", "1", "-q:v", "3", "-f", "image2pipe", "pipe:1",
+        ]
+        async with self._activity("historical_snapshot"):
+            jpeg, _ = await self._run(args, min(30, self.settings.ffmpeg_timeout_seconds))
+        if not (4 < len(jpeg) <= MAX_SNAPSHOT_BYTES and jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")):
+            raise MediaError("The NVR did not return a usable JPEG for that time")
+        return jpeg
 
     async def thumbnail(self, event_id: str, url: str, *, diagnostic: bool = False,
                         channel_id: int | None = None, track: str | None = None) -> str:

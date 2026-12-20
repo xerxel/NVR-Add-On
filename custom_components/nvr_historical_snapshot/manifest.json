@@ -1,0 +1,9 @@
+{
+  "domain": "nvr_historical_snapshot",
+  "name": "NVR Historical Snapshot",
+  "codeowners": ["@xerxel"],
+  "documentation": "https://github.com/xerxel/NVR-Add-On#historical-snapshot-action",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "version": "0.1.21"
+}

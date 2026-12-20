@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from app.media import MediaManager
+from app.media import MediaError, MediaManager
 from PIL import Image, ImageDraw
 
 
@@ -43,6 +43,24 @@ def settings(tmp_path):
         media_retention_days=14,
         max_cache_mb=100,
     )
+
+
+@pytest.mark.asyncio
+async def test_historical_snapshot_seeks_after_opening_playback_and_rejects_no_frame(tmp_path, monkeypatch):
+    manager = MediaManager(settings(tmp_path), FakeDatabase())
+    images = iter([b"\xff\xd8sample\xff\xd9", b""])
+
+    async def capture(args, timeout):
+        assert args[args.index("-i") + 2:args.index("-i") + 4] == ["-ss", "0.920000"]
+        assert args[args.index("-frames:v") + 1] == "1"
+        assert args[-1] == "pipe:1"
+        assert timeout == 10
+        return next(images), b""
+
+    monkeypatch.setattr(manager, "_run", capture)
+    assert await manager.historical_snapshot("rtsp://nvr", 0.92) == b"\xff\xd8sample\xff\xd9"
+    with pytest.raises(MediaError, match="usable JPEG"):
+        await manager.historical_snapshot("rtsp://nvr", 0.92)
 
 
 @pytest.mark.asyncio

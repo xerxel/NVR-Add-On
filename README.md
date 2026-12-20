@@ -96,6 +96,57 @@ Choose a date and optionally a camera. Previous/next controls navigate days. Car
 
 For a live event, an HA camera-proxy image appears quickly and is labelled `ha_live`. After the clear transition and NVR finalisation delay, it is replaced with `nvr_historical`. Backfilled events do not use a current live snapshot; an unavailable historical frame remains unavailable rather than being misrepresented.
 
+## Historical snapshot action
+
+Install the companion integration once to add **Take historical snapshot** to
+Home Assistant's automation editor. The action fetches a JPEG from the configured
+Hikvision recording and writes it to Home Assistant's `www` folder.
+
+1. Update CCTV Event Timeline. Set its `snapshot_api_token` option to a random
+   token of at least 32 letters, digits, underscores, or hyphens and restart the
+   add-on. You can generate a token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+2. Copy `custom_components/nvr_historical_snapshot` from this repository into
+   `/config/custom_components/` on the Home Assistant machine.
+3. Add the following to `/config/configuration.yaml` and put the same token in
+   `/config/secrets.yaml` under `nvr_historical_snapshot_token`. Use the add-on's
+   internal hostname. The example assumes the store repository URL is
+   `https://github.com/xerxel/NVR-Add-On`. If you installed it from another URL
+   or as a local add-on, use the hostname for that installation.
+   [Home Assistant app hostnames](https://contributors.home-assistant.io/apps/how-apps-work/)
+
+   ```yaml
+   nvr_historical_snapshot:
+     url: http://e8a02827-cctv-event-timeline:8099
+     token: !secret nvr_historical_snapshot_token
+   ```
+
+4. Restart Home Assistant Core. Search for **Take historical snapshot** when
+   adding an automation action, or paste either example into the action YAML.
+
+Save a frame from five seconds before the action runs. Set `channel` to your
+camera's slot in the add-on.
+
+```yaml
+action: nvr_historical_snapshot.take_snapshot
+data:
+  channel: 1
+  seconds: 5
+  filename: /config/www/snapshot_RingBlueDoorLastFace.jpg
+```
+
+To use a specific time, replace `seconds` with `timestamp`, for example
+`timestamp: "2026-12-20T14:30:00+00:00"`. An unqualified date and time uses
+Home Assistant's time zone. At a daylight-saving time transition, include the UTC
+offset if the local time is ambiguous or skipped.
+
+Relative requests can combine `hours`, `minutes`, `seconds`, and `frames`. For
+five seconds and two frames ago on a 25 fps main recording, use `seconds: 5`,
+`frames: 2`, and `frame_rate: 25`. The action requests the containing second from
+the NVR and seeks within that recording to the requested fraction. Actual frame
+timing depends on the NVR's playback alignment. A recording must be available
+for the requested time. An error leaves any existing JPEG in place. Files saved
+under `/config/www` are available via `/local/` without a Home Assistant login.
+
 ## Diagnostics and test calls
 
 Open **Diagnostics / Test** in the add-on. Results show pass/fail, duration where applicable, sanitised details, and never tokens or credential-bearing URLs.

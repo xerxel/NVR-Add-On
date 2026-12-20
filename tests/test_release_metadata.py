@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -13,6 +14,8 @@ def test_home_assistant_release_metadata_is_complete_and_consistent():
     application = (APP_DIR / "app" / "main.py").read_text(encoding="utf-8")
     assert f'version="{version}"' in application
     assert f'"version": "{version}"' in application
+    integration_manifest = Path("custom_components/nvr_historical_snapshot/manifest.json")
+    assert json.loads(integration_manifest.read_text(encoding="utf-8"))["version"] == version
 
     changelog = (APP_DIR / "CHANGELOG.md").read_text(encoding="utf-8")
     assert f"## {version} " in changelog

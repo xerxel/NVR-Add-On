@@ -1,0 +1,65 @@
+take_snapshot:
+  name: Take historical snapshot
+  description: Save a frame from a Hikvision NVR recording to Home Assistant's www folder.
+  fields:
+    channel:
+      name: Channel
+      description: The channel slot configured in CCTV Event Timeline.
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 8
+          step: 1
+          mode: box
+    filename:
+      name: Filename
+      description: A JPEG filename or its full path directly inside /config/www.
+      required: true
+      example: /config/www/snapshot_RingBlueDoorLastFace.jpg
+      selector:
+        text:
+    timestamp:
+      name: Date and time
+      description: Uses Home Assistant's time zone. Leave blank to use an offset from now.
+      selector:
+        datetime:
+    hours:
+      name: Hours ago
+      selector:
+        number:
+          min: 0
+          step: 1
+          mode: box
+    minutes:
+      name: Minutes ago
+      selector:
+        number:
+          min: 0
+          step: 1
+          mode: box
+    seconds:
+      name: Seconds ago
+      selector:
+        number:
+          min: 0
+          step: 1
+          mode: box
+    frames:
+      name: Frames ago
+      description: Additional frames to subtract. Set the recording frame rate when using this field.
+      selector:
+        number:
+          min: 0
+          step: 1
+          mode: box
+    frame_rate:
+      name: Recording frame rate
+      description: Frames per second of the NVR's main recording stream. Required for a nonzero frame offset.
+      example: 25
+      selector:
+        number:
+          min: 0.01
+          step: 0.001
+          mode: box
+          unit_of_measurement: fps

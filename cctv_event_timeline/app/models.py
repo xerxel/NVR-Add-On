@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 
 class Channel(BaseModel):
@@ -62,6 +62,11 @@ class HistoryTest(BaseModel):
     channel_id: int = Field(ge=1, le=8)
     hours: int = Field(default=1, ge=1, le=24)
     import_events: bool = False
+
+
+class HistoricalSnapshot(BaseModel):
+    channel_id: int = Field(ge=1, le=8)
+    timestamp: AwareDatetime
 
 
 class VlcCredentials(BaseModel):

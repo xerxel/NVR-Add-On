@@ -5,6 +5,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from secrets import compare_digest
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
@@ -17,8 +18,8 @@ from .database import Database
 from .hikvision import TimestampMode, playback_url, stream_url
 from .homeassistant import HomeAssistantClient
 from .log_buffer import SanitizedLogBuffer
-from .media import MediaManager
-from .models import ChannelList, ClipGenerationRequest, HistoryTest, PlaybackTest, VlcCredentials
+from .media import MediaError, MediaManager
+from .models import ChannelList, ClipGenerationRequest, HistoricalSnapshot, HistoryTest, PlaybackTest, VlcCredentials
 from .security import redact, safe_name
 from .storage import cpu_report, storage_report
 from .task_tracker import TaskTracker
@@ -33,7 +34,7 @@ task_tracker = TaskTracker()
 media = MediaManager(settings, db, task_tracker)
 log = logging.getLogger("timeline")
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO), format="%(asctime)s %(levelname)s %(message)s")
-runtime_logs = SanitizedLogBuffer((settings.nvr_username, settings.nvr_password))
+runtime_logs = SanitizedLogBuffer((settings.nvr_username, settings.nvr_password, settings.snapshot_api_token))
 vlc_credentials = VlcCredentialStore(settings.data_dir)
 stop_event = asyncio.Event()
 reconcile_lock = asyncio.Lock()
@@ -354,6 +355,39 @@ async def thumbnail(event_id: str):
     path = media.thumbs / (safe_name(Path(row["thumbnail_name"]).stem) + ".jpg")
     if not path.is_file(): raise HTTPException(404, "Thumbnail unavailable")
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/api/snapshots/historical")
+async def historical_snapshot(snapshot: HistoricalSnapshot, request: Request):
+    token = settings.snapshot_api_token
+    if len(token) < 32:
+        raise HTTPException(404, "Historical snapshot API is disabled")
+    scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not compare_digest(supplied.encode(), token.encode()):
+        raise HTTPException(401, "Invalid snapshot API token", headers={"WWW-Authenticate": "Bearer"})
+
+    c = channel(snapshot.channel_id)
+    if not c:
+        raise HTTPException(404, "No camera mapping for that channel")
+    target = snapshot.timestamp.astimezone(timezone.utc)
+    if target > datetime.now(timezone.utc):
+        raise HTTPException(422, "Snapshot timestamp must be in the past")
+    start = target.replace(microsecond=0)
+    try:
+        playback = playback_url(
+            host=settings.nvr_host, port=settings.rtsp_port,
+            username=settings.nvr_username, password=settings.nvr_password, track=c.main_track,
+            start=start, end=start + timedelta(seconds=3), mode=TimestampMode(settings.timestamp_mode),
+            nvr_timezone=settings.nvr_timezone,
+            offset_minutes=c.timestamp_offset_minutes if c.timestamp_offset_minutes is not None else settings.manual_offset_minutes,
+            path_template=settings.playback_rtsp_path_template, channel=c.nvr_channel, stream="main",
+        )
+        jpeg = await media.historical_snapshot(playback.url, (target - start).total_seconds())
+    except (MediaError, OSError, ValueError, OverflowError) as exc:
+        log.warning("Historical snapshot failed for channel %s: %s", c.id,
+                    redact(exc, (settings.nvr_username, settings.nvr_password)))
+        raise HTTPException(502, "The NVR did not supply a frame for that time") from None
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/events/{event_id}/generate")

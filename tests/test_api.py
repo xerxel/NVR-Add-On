@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta, timezone
+from secrets import token_urlsafe
 
 import app.main as main
 from app.main import app, db, diagnostic_request, event_playback
+from app.media import MediaError
 from app.models import PlaybackTest
 from fastapi.testclient import TestClient
 
@@ -18,6 +20,54 @@ def test_api_validation_and_cross_origin():
     with TestClient(app) as client:
         assert client.get("/api/events", params={"date": "bad"}).status_code == 422
         assert client.put("/api/channels", json={}, headers={"sec-fetch-site": "cross-site"}).status_code == 403
+
+
+def test_historical_snapshot_requires_token_and_uses_mapped_track_and_fraction(monkeypatch):
+    token = token_urlsafe(32)
+    monkeypatch.setattr(main.settings, "snapshot_api_token", token)
+    monkeypatch.setattr(main.settings, "timestamp_mode", "manual_offset")
+    channel = main.settings.channels()[0].model_copy(update={"main_track": "901", "timestamp_offset_minutes": 60})
+    monkeypatch.setattr(main, "channel", lambda channel_id: channel if channel_id == 1 else None)
+    jpeg = b"\xff\xd8sample\xff\xd9"
+
+    async def capture(url, fractional_seconds):
+        assert "/Streaming/tracks/901?starttime=20260824T123400Z&endtime=20260824T123403Z" in url
+        assert fractional_seconds == 0.92
+        return jpeg
+
+    monkeypatch.setattr(main.media, "historical_snapshot", capture)
+    with TestClient(app) as client:
+        body = {"channel_id": 1, "timestamp": "2026-08-24T12:34:00.920+01:00"}
+        path = "/api/snapshots/historical"
+        assert client.post(path, json=body).status_code == 401
+        headers = {"Authorization": f"Bearer {token}"}
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 200
+        assert response.content == jpeg
+        assert response.headers["content-type"] == "image/jpeg"
+        assert response.headers["cache-control"] == "no-store"
+        assert client.post(path, json={**body, "channel_id": 2}, headers=headers).status_code == 404
+        assert client.post(path, json={**body, "timestamp": "2026-08-24T12:34:00"}, headers=headers).status_code == 422
+
+
+def test_historical_snapshot_reports_missing_recording_without_credentials(monkeypatch):
+    token = token_urlsafe(32)
+    monkeypatch.setattr(main.settings, "snapshot_api_token", "")
+
+    async def unavailable(url, fractional_seconds):
+        raise MediaError(f"No recording for {url}")
+
+    monkeypatch.setattr(main.media, "historical_snapshot", unavailable)
+    with TestClient(app) as client:
+        path = "/api/snapshots/historical"
+        body = {"channel_id": 1, "timestamp": "2026-08-24T12:34:00Z"}
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.post(path, json=body, headers=headers).status_code == 404
+        monkeypatch.setattr(main.settings, "snapshot_api_token", token)
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 502
+        assert "fixture-password" not in response.text
+        assert "rtsp://" not in response.text
 
 
 def test_event_and_range_serving(tmp_path):

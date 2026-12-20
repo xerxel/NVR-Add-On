@@ -23,6 +23,7 @@ options:
   playback_rtsp_path_template: /Streaming/tracks/{track}
   nvr_username: ""
   nvr_password: ""
+  snapshot_api_token: ""
   nvr_timezone: Europe/London
   timestamp_mode: utc
   manual_offset_minutes: 0
@@ -44,6 +45,7 @@ schema:
   playback_rtsp_path_template: str
   nvr_username: str
   nvr_password: password
+  snapshot_api_token: password
   nvr_timezone: str
   timestamp_mode: list(utc|nvr_local|manual_offset)
   manual_offset_minutes: int(-1440,1440)
